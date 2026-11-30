@@ -71,7 +71,7 @@ func New(
 	}
 	h.dummyHash = dummy
 
-	for _, page := range []string{"expenses.html", "add.html", "edit.html", "login.html", "register.html", "stats.html"} {
+	for _, page := range []string{"expenses.html", "add.html", "edit.html", "login.html", "register.html", "stats.html", "404.html", "500.html"} {
 		t, err := template.ParseFiles(layout, filepath.Join(templatesDir, page))
 		if err != nil {
 			return nil, err
@@ -117,20 +117,20 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 	categories, err := h.categories.GetAll(ctx)
 	if err != nil {
 		log.Printf("list categories: %v", err)
-		http.Error(w, "Не удалось загрузить категории", http.StatusInternalServerError)
+		h.ServerError(w, r)
 		return
 	}
 
 	expenses, err := h.repo.GetAll(ctx, userID, filter)
 	if err != nil {
 		log.Printf("list expenses: %v", err)
-		http.Error(w, "Не удалось загрузить траты", http.StatusInternalServerError)
+		h.ServerError(w, r)
 		return
 	}
 	total, err := h.repo.Total(ctx, userID, filter)
 	if err != nil {
 		log.Printf("total expenses: %v", err)
-		http.Error(w, "Не удалось посчитать итог", http.StatusInternalServerError)
+		h.ServerError(w, r)
 		return
 	}
 
@@ -156,7 +156,7 @@ func (h *Handler) NewForm(w http.ResponseWriter, r *http.Request) {
 	categories, err := h.categories.GetAll(r.Context())
 	if err != nil {
 		log.Printf("list categories: %v", err)
-		http.Error(w, "Не удалось загрузить категории", http.StatusInternalServerError)
+		h.ServerError(w, r)
 		return
 	}
 	h.render(w, r, http.StatusOK, "add.html", pageData{
@@ -175,7 +175,7 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 	categories, err := h.categories.GetAll(r.Context())
 	if err != nil {
 		log.Printf("list categories: %v", err)
-		http.Error(w, "Не удалось загрузить категории", http.StatusInternalServerError)
+		h.ServerError(w, r)
 		return
 	}
 
@@ -216,25 +216,25 @@ func (h *Handler) Create(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) EditForm(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r)
 	if err != nil {
-		http.NotFound(w, r)
+		h.NotFound(w, r)
 		return
 	}
 
 	expense, err := h.repo.GetByID(r.Context(), currentUserID(r), id)
 	if errors.Is(err, repository.ErrNotFound) {
-		http.NotFound(w, r)
+		h.NotFound(w, r)
 		return
 	}
 	if err != nil {
 		log.Printf("get expense %d: %v", id, err)
-		http.Error(w, "Не удалось загрузить трату", http.StatusInternalServerError)
+		h.ServerError(w, r)
 		return
 	}
 
 	categories, err := h.categories.GetAll(r.Context())
 	if err != nil {
 		log.Printf("list categories: %v", err)
-		http.Error(w, "Не удалось загрузить категории", http.StatusInternalServerError)
+		h.ServerError(w, r)
 		return
 	}
 
@@ -252,7 +252,7 @@ func (h *Handler) EditForm(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r)
 	if err != nil {
-		http.NotFound(w, r)
+		h.NotFound(w, r)
 		return
 	}
 
@@ -264,7 +264,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 	categories, err := h.categories.GetAll(r.Context())
 	if err != nil {
 		log.Printf("list categories: %v", err)
-		http.Error(w, "Не удалось загрузить категории", http.StatusInternalServerError)
+		h.ServerError(w, r)
 		return
 	}
 
@@ -296,7 +296,7 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 
 	err = h.repo.Update(r.Context(), currentUserID(r), id, amount, description, date, categoryID)
 	if errors.Is(err, repository.ErrNotFound) {
-		http.NotFound(w, r)
+		h.NotFound(w, r)
 		return
 	}
 	if err != nil {
@@ -311,14 +311,14 @@ func (h *Handler) Update(w http.ResponseWriter, r *http.Request) {
 func (h *Handler) Delete(w http.ResponseWriter, r *http.Request) {
 	id, err := parseID(r)
 	if err != nil {
-		http.NotFound(w, r)
+		h.NotFound(w, r)
 		return
 	}
 
 	err = h.repo.Delete(r.Context(), currentUserID(r), id)
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		log.Printf("delete expense %d: %v", id, err)
-		http.Error(w, "Не удалось удалить трату", http.StatusInternalServerError)
+		h.ServerError(w, r)
 		return
 	}
 	http.Redirect(w, r, "/expenses", http.StatusSeeOther)
@@ -386,4 +386,12 @@ func parseAmountAndDate(amountStr, dateStr string, fail func(string)) (amount fl
 		return 0, time.Time{}, false
 	}
 	return amount, date, true
+}
+
+func (h *Handler) NotFound(w http.ResponseWriter, r *http.Request) {
+	h.render(w, r, http.StatusNotFound, "404.html", pageData{Title: "Страница не найдена"})
+}
+
+func (h *Handler) ServerError(w http.ResponseWriter, r *http.Request) {
+	h.render(w, r, http.StatusInternalServerError, "500.html", pageData{Title: "Внутренняя ошибка сервера"})
 }

@@ -13,6 +13,7 @@ import (
 
 	"lr2/internal/auth"
 	"lr2/internal/handlers"
+	"lr2/internal/middleware"
 	"lr2/internal/repository"
 
 	_ "modernc.org/sqlite"
@@ -129,8 +130,11 @@ func main() {
 	mux.Handle("GET /api/stats/by-category", protectAPI(h.APIStatsByCategory))
 	mux.Handle("GET /api/stats/by-month", protectAPI(h.APIStatsByMonth))
 	mux.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.Dir("web/static"))))
+	mux.HandleFunc("/", h.NotFound) // всё, что не совпало с маршрутами выше, — кастомная 404
+
+	handler := middleware.Logging(middleware.Recover(h.ServerError, mux))
 
 	addr := ":8080"
 	log.Printf("Сервер запущен: http://localhost%s (база: %s)", addr, dbFile)
-	log.Fatal(http.ListenAndServe(addr, mux))
+	log.Fatal(http.ListenAndServe(addr, handler))
 }
