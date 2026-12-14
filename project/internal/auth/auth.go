@@ -2,11 +2,15 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"log"
 	"net/http"
+	"strings"
 	"time"
 
 	"lr2/internal/models"
@@ -14,6 +18,38 @@ import (
 )
 
 const CookieName = "session_id"
+
+var (
+	secret       []byte
+	cookieSecure bool
+)
+
+func Configure(sessionSecret string, secure bool) {
+	secret = []byte(sessionSecret)
+	cookieSecure = secure
+}
+
+func sign(id string) string {
+	m := hmac.New(sha256.New, secret)
+	m.Write([]byte(id))
+	return base64.RawURLEncoding.EncodeToString(m.Sum(nil))
+}
+
+func SessionIDFromRequest(r *http.Request) (string, bool) {
+	c, err := r.Cookie(CookieName)
+	if err != nil || c.Value == "" {
+		return "", false
+	}
+	id, sig, ok := strings.Cut(c.Value, ".")
+	if !ok || id == "" {
+		return "", false
+	}
+	if subtle.ConstantTimeCompare([]byte(sig), []byte(sign(id))) != 1 {
+		return "", false
+	}
+	return id, true
+}
+
 type ctxKey struct{}
 
 func ContextWithUser(ctx context.Context, u models.User) context.Context {
@@ -36,11 +72,12 @@ func NewSessionID() (string, error) {
 func SetSessionCookie(w http.ResponseWriter, id string, expires time.Time) {
 	http.SetCookie(w, &http.Cookie{
 		Name:     CookieName,
-		Value:    id,
+		Value:    id + "." + sign(id),
 		Path:     "/",
 		Expires:  expires,
-		HttpOnly: true,                 
-		SameSite: http.SameSiteLaxMode,             
+		HttpOnly: true,
+		Secure:   cookieSecure,
+		SameSite: http.SameSiteLaxMode,
 	})
 }
 
@@ -59,13 +96,13 @@ func Require(sessions *repository.SessionRepository, next http.Handler) http.Han
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 
-		c, err := r.Cookie(CookieName)
-		if err != nil || c.Value == "" {
+		sid, ok := SessionIDFromRequest(r)
+		if !ok {
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
 			return
 		}
 
-		user, err := sessions.GetUser(r.Context(), c.Value)
+		user, err := sessions.GetUser(r.Context(), sid)
 		if errors.Is(err, repository.ErrSessionNotFound) {
 			ClearSessionCookie(w)
 			http.Redirect(w, r, "/login", http.StatusSeeOther)
@@ -90,13 +127,13 @@ func RequireAPI(sessions *repository.SessionRepository, next http.Handler) http.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 
-		c, err := r.Cookie(CookieName)
-		if err != nil || c.Value == "" {
+		sid, ok := SessionIDFromRequest(r)
+		if !ok {
 			unauthorized(w)
 			return
 		}
 
-		user, err := sessions.GetUser(r.Context(), c.Value)
+		user, err := sessions.GetUser(r.Context(), sid)
 		if errors.Is(err, repository.ErrSessionNotFound) {
 			ClearSessionCookie(w)
 			unauthorized(w)

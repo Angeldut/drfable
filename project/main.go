@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"lr2/internal/auth"
+	"lr2/internal/config"
 	"lr2/internal/handlers"
 	"lr2/internal/middleware"
 	"lr2/internal/repository"
@@ -19,10 +20,7 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-const (
-	dbFile        = "expenses.db"
-	migrationsDir = "migrations"
-)
+const migrationsDir = "migrations"
 
 func runMigrations(db *sql.DB, dir string) error {
 	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -75,7 +73,16 @@ func runMigrations(db *sql.DB, dir string) error {
 }
 
 func main() {
-	dsn := "file:" + dbFile + "?_pragma=foreign_keys(1)"
+	if err := config.LoadDotEnv(".env"); err != nil {
+		log.Fatalf("чтение .env: %v", err)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		log.Fatalf("конфигурация: %v", err)
+	}
+	auth.Configure(cfg.SessionSecret, cfg.CookieSecure)
+
+	dsn := "file:" + cfg.DBPath + "?_pragma=foreign_keys(1)"
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		log.Fatalf("open db: %v", err)
@@ -121,6 +128,7 @@ func main() {
 	mux.HandleFunc("POST /login", h.Login)
 	mux.HandleFunc("POST /logout", h.Logout)
 	mux.Handle("GET /expenses", protect(h.List))
+	mux.Handle("GET /expenses/export", protect(h.Export))
 	mux.Handle("GET /expenses/new", protect(h.NewForm))
 	mux.Handle("POST /expenses", protect(h.Create))
 	mux.Handle("GET /expenses/{id}/edit", protect(h.EditForm))
@@ -134,7 +142,7 @@ func main() {
 
 	handler := middleware.Logging(middleware.Recover(h.ServerError, mux))
 
-	addr := ":8080"
-	log.Printf("Сервер запущен: http://localhost%s (база: %s)", addr, dbFile)
+	addr := ":" + cfg.Port
+	log.Printf("Сервер запущен: http://localhost%s (база: %s)", addr, cfg.DBPath)
 	log.Fatal(http.ListenAndServe(addr, handler))
 }

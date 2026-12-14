@@ -52,7 +52,7 @@ func Recover(onPanic http.HandlerFunc, next http.Handler) http.Handler {
 				}
 				log.Printf("panic: %v\n%s", v, debug.Stack())
 				if rec.written {
-					return // ответ уже начат — исправить статус нельзя
+					return 
 				}
 				onPanic(w, r)
 			}

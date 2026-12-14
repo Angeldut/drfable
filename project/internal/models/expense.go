@@ -7,7 +7,7 @@ type Expense struct {
 	Amount       float64
 	Description  string
 	Date         time.Time
-	CategoryID   int64  
+	CategoryID   int64
 	CategoryName string
 }
 

@@ -11,6 +11,7 @@ import (
 )
 
 var ErrSessionNotFound = errors.New("session not found or expired")
+
 const sessionTimeLayout = time.RFC3339
 
 type SessionRepository struct {

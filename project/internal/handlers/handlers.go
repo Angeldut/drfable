@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"bytes"
+	"encoding/csv"
 	"errors"
 	"html/template"
 	"log"
@@ -27,29 +28,32 @@ type Handler struct {
 	users      *repository.UserRepository
 	sessions   *repository.SessionRepository
 	templates  map[string]*template.Template
-	dummyHash []byte
+	dummyHash  []byte
 }
 
 type pageData struct {
-	Title    string
-	Expenses []models.Expense
-	Total    float64
-	Error    string
+	Title       string
+	Expenses    []models.Expense
+	Total       float64
+	Error       string
 	ID          int64
 	Amount      string
 	Description string
 	Date        string
 	CategoryID  int64
-	Categories []models.Category
-	From       string
-	To         string
-	Filtered   bool
+	Categories  []models.Category
+	From        string
+	To          string
+	Filtered    bool
 
-	UserEmail string 
-	FormEmail string 
+	UserEmail string
+	FormEmail string
 	Info      string
 
 	Year int
+
+	Path        string 
+	ExportQuery string 
 }
 
 func New(
@@ -90,6 +94,7 @@ func (h *Handler) render(w http.ResponseWriter, r *http.Request, status int, pag
 	if u, ok := auth.UserFromContext(r.Context()); ok {
 		data.UserEmail = u.Email
 	}
+	data.Path = r.URL.Path
 	var buf bytes.Buffer
 	if err := h.templates[page].ExecuteTemplate(&buf, "layout", data); err != nil {
 		log.Printf("render %s: %v", page, err)
@@ -142,6 +147,9 @@ func (h *Handler) List(w http.ResponseWriter, r *http.Request) {
 		Categories: categories,
 		CategoryID: filter.CategoryID,
 		Filtered:   filter.Active(),
+	}
+	if filter.Active() {
+		data.ExportQuery = "?" + r.URL.RawQuery
 	}
 	if !filter.From.IsZero() {
 		data.From = filter.From.Format(dateLayout)
@@ -394,4 +402,54 @@ func (h *Handler) NotFound(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) ServerError(w http.ResponseWriter, r *http.Request) {
 	h.render(w, r, http.StatusInternalServerError, "500.html", pageData{Title: "Внутренняя ошибка сервера"})
+}
+
+func (h *Handler) Export(w http.ResponseWriter, r *http.Request) {
+	filter, filterErr := parseFilter(r.URL.Query())
+	if filterErr != "" {
+		http.Error(w, filterErr, http.StatusBadRequest)
+		return
+	}
+
+	expenses, err := h.repo.GetAll(r.Context(), currentUserID(r), filter)
+	if err != nil {
+		log.Printf("export expenses: %v", err)
+		h.ServerError(w, r)
+		return
+	}
+
+	var buf bytes.Buffer
+	buf.WriteString("\ufeff") 
+	cw := csv.NewWriter(&buf)
+	cw.Comma = ';' 
+	_ = cw.Write([]string{"ID", "Дата", "Описание", "Категория", "Сумма"})
+	for _, e := range expenses {
+		_ = cw.Write([]string{
+			strconv.FormatInt(e.ID, 10),
+			e.Date.Format(dateLayout),
+			csvSafe(e.Description),
+			csvSafe(e.CategoryName),
+			strings.Replace(strconv.FormatFloat(e.Amount, 'f', 2, 64), ".", ",", 1),
+		})
+	}
+	cw.Flush()
+	if err := cw.Error(); err != nil {
+		log.Printf("export csv: %v", err)
+		h.ServerError(w, r)
+		return
+	}
+
+	filename := "expenses-" + time.Now().Format(dateLayout) + ".csv"
+	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+filename+`"`)
+	w.Header().Set("Content-Length", strconv.Itoa(buf.Len()))
+	w.Header().Set("Cache-Control", "no-store")
+	buf.WriteTo(w)
+}
+
+func csvSafe(s string) string {
+	if s != "" && strings.ContainsRune("=+-@\t\r", rune(s[0])) {
+		return "'" + s
+	}
+	return s
 }

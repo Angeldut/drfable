@@ -15,7 +15,7 @@ import (
 )
 
 const (
-	sessionTTL = 24 * time.Hour
+	sessionTTL     = 24 * time.Hour
 	minPasswordLen = 8
 	maxPasswordLen = 72
 )
@@ -125,8 +125,8 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if old, err := r.Cookie(auth.CookieName); err == nil {
-		_ = h.sessions.Delete(r.Context(), old.Value)
+	if old, ok := auth.SessionIDFromRequest(r); ok {
+		_ = h.sessions.Delete(r.Context(), old)
 	}
 
 	sessionID, err := auth.NewSessionID()
@@ -147,8 +147,8 @@ func (h *Handler) Login(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) Logout(w http.ResponseWriter, r *http.Request) {
-	if c, err := r.Cookie(auth.CookieName); err == nil {
-		if err := h.sessions.Delete(r.Context(), c.Value); err != nil {
+	if sid, ok := auth.SessionIDFromRequest(r); ok {
+		if err := h.sessions.Delete(r.Context(), sid); err != nil {
 			log.Printf("logout: %v", err)
 		}
 	}
